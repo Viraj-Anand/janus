@@ -21,7 +21,8 @@ fine.
 
 Detection is lexical (the command text), so it is a backstop, not a
 proof: a script file that writes a sealed path it builds at runtime is
-not seen. `chain.py verify` still catches that afterwards. Each token is
+not seen, nor is a glob or a case-folded path (`Cases/...` on macOS).
+`chain.py verify` still catches those afterwards. Each token is
 resolved against the directory the shell is in at that point -- the
 hook's cwd, moved by every `cd` / `pushd` that precedes the token -- so `cd cases/<id>/results && python3 ... open('synthesis.md',
 'w')` -- a bare filename relative to the `cd` -- is caught too (#34).
@@ -37,7 +38,8 @@ import shlex
 import sys
 from pathlib import Path
 
-BASH_TOOLS = {"Bash", "run_command"}
+# Monitor runs its `command` in the same shell environment as Bash.
+BASH_TOOLS = {"Bash", "Monitor", "run_command"}
 
 TRACKED = re.compile(
     r"^(?P<case>.*/cases/[^/]+)/"
@@ -55,9 +57,11 @@ BARE = re.compile(
     r"""(?<![\w./~-])(?P<path>\w[\w.-]*\.(?:md|yaml|log|tsv|jsonl|json|txt))(?![\w/])"""
 )
 CD = re.compile(
-    r"""(?:^|&&|\|\||;|\n)\s*(?:cd|pushd)\s+(?P<dir>'[^']*'|"[^"]*"|[^\s;&|]+)"""
+    r"""(?:^|&&|\|\||;|\n|\()\s*(?:cd|pushd)\s+(?P<dir>'[^']*'|"[^"]*"|[^\s;&|]+)"""
 )
-SEGMENT_SPLIT = re.compile(r"\|\||&&|[;|&\n]")
+SEGMENT_SPLIT = re.compile(r"\|\||&&|[;|&\n()]")
+# `results/./x.md` and `results//x.md` name the same file as `results/x.md`.
+DOT_SEGMENTS = re.compile(r"/(?:\.?/)+")
 PREFIX_CMDS = {"sudo", "env", "command", "nohup", "time", "xargs"}
 REMOVE_CMDS = {"rm", "unlink", "truncate", "shred"}
 DEST_CMDS = {"cp", "install", "rsync", "ln"}
@@ -188,6 +192,7 @@ def shell_write_reason(tool_name, command, cwd):
     """The deny reason if `command` writes a sealed evidence file, else None."""
     if tool_name not in BASH_TOOLS or not command:
         return None
+    command = DOT_SEGMENTS.sub("/", command)
     interp_write = bool(INTERPRETER.search(command) and INTERP_WRITE.search(command))
     # Every occurrence is checked: a read of a sealed file earlier in the
     # command must not hide a write to it later (PR #38 review). Only the

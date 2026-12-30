@@ -83,7 +83,9 @@ OBJECTIVE_STATUSES = ("achieved", "partial", "not achieved")
 CONFIDENCE = ("HIGH", "MEDIUM", "LOW")
 
 HEADING_RE = re.compile(r"^(#{1,6})\s+(?P<title>.+?)\s*#*\s*$")
-HYPOTHESIS_RE = re.compile(r"^#{2,4}\s+(?P<id>H\d+[a-z]?)\s*[:.\-—]\s*(?P<title>.*)$")
+HYPOTHESIS_RE = re.compile(
+    r"^#{2,4}\s+(?P<id>H\d+[a-z]?)(?:\s*[:.\-—]\s*|\s+|$)(?P<title>.*)$"
+)
 FINDING_REF_RE = re.compile(r"\bF\d+[a-z]?\b")
 # A citation that names its file: a link to the finding's anchor
 # (`](../findings/doc-search.md#f4-…)`), or a stage/file name directly in
@@ -223,6 +225,8 @@ def resolve_citations(text, index):
     by_id = {}
     for key in index:
         by_id.setdefault(key[1], []).append(key)
+    # Names a citation may put in front of an id: file stems and stages.
+    whos = {k[0] for k in index} | {v["stage"] for v in index.values()}
     keys, unknown, ambiguous, named = [], [], {}, set()
 
     def add(key):
@@ -248,6 +252,13 @@ def resolve_citations(text, index):
         hit = exact or by_stage
         if len(hit) == 1:
             add(hit[0])
+            named.add(m.start("id"))
+        elif not hit and who in whos:
+            # `jira-trace F9` where jira-trace has no F9: an unknown
+            # citation, not a bare F9 to bind to another stage's finding.
+            label = f"{fid} (in {who})"
+            if label not in unknown:
+                unknown.append(label)
             named.add(m.start("id"))
     for m in FINDING_REF_RE.finditer(text):
         if m.start() in named:
@@ -494,7 +505,7 @@ def check_objectives(lines, secs, case, problems):
         )
     for row, line in rows:
         status = (row[1] if len(row) > 1 else "").lower().strip("* ")
-        if not any(v in status for v in OBJECTIVE_STATUSES):
+        if not re.search(r"(?<![\w-])(?:not achieved|achieved|partial)\b", status):
             problems.append(
                 f"C2/section: Objectives Assessment:{line}: status `{row[1] if len(row) > 1 else ''}` "
                 "is not Achieved | Partial | Not achieved"
@@ -567,7 +578,13 @@ def check_hypotheses(lines, secs, index, problems, warnings):
                 "finding's anchor; it is left out of the rank rule"
             )
         if not cited:
-            if not unknown:
+            if confidence == "HIGH":
+                problems.append(
+                    f"C1/basis: {where} ranks HIGH but cites no finding the rank "
+                    "rule can resolve — HIGH needs a VERIFIED finding behind it; "
+                    "name the stage (`doc-search F3`) or link the finding's anchor"
+                )
+            elif not unknown:
                 warnings.append(f"{where} cites no finding — every claim needs one")
             continue
 

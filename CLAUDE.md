@@ -129,8 +129,8 @@ agents outside it.
   `case.yaml`), deterministic stage briefs (`brief` renders SKILL.md's
   Stage contract verbatim with paths resolved, the stage's playbook
   paths, and the `mode:` report template for synthesize, into
-  `audit/briefs/`), `status`, the fan-in `freeze` (lint → chain verify →
-  `audit/anchor-map.tsv` → seal → lock) and the `handoff` close. Which
+  `audit/briefs/`), `status`, the fan-in `freeze` (lint → quotecheck → chain
+  verify → `audit/anchor-map.tsv` → seal → lock) and the `handoff` close. Which
   stages to compose, which gap to follow and whether a gate passes stay
   with the lead. Details: `skills/janus/references/pipeline-cli.md`.
 - **Follow-ups run in a budgeted convergence loop**, not a fixed cap

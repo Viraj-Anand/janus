@@ -22,9 +22,12 @@ disk and denies any Write that drops one. Growing a file, reordering it,
 or rewriting a finding's body are all allowed — only *losing* a finding
 is refused.
 
-Scope is deliberately narrow. `Edit` is untouched (it cannot truncate a
-file it does not match), and so is the first write of a new file. Only
-`Write` over an existing `findings/*.md` is examined.
+An `Edit` / `MultiEdit` (and Antigravity's `replace_file_content` /
+`multi_replace_file_content`) can drop a finding too: an `old_string`
+that spans a whole `### F80:` block replaced by an empty `new_string`.
+So an edit is applied to the on-disk text in memory and the result is
+compared the same way. The first write of a new file is untouched. Only
+writes to an existing `findings/*.md` are examined.
 
 Fail-open by design, like the other hooks here: any error exits 0
 silently. A guard that blocks real work when it malfunctions is worse
@@ -37,6 +40,7 @@ import sys
 from pathlib import Path
 
 WRITE_ONLY_TOOLS = {"Write", "write_file", "write_to_file"}
+EDIT_TOOLS = {"Edit", "MultiEdit", "replace_file_content", "multi_replace_file_content", "edit_file"}
 FINDINGS_FILE = re.compile(r"^.*/cases/[^/]+/findings/[^/]+\.md$")
 FINDING_ID = re.compile(r"^###\s+(F\d+)\s*:", re.M)
 
@@ -61,6 +65,41 @@ def deny_payload(reason, is_antigravity=False):
     }
 
 
+def _edits(tool_input):
+    """(old, new, replace_all) triples from any supported edit payload."""
+    if isinstance(tool_input.get("edits"), list):
+        items = tool_input["edits"]
+    elif isinstance(tool_input.get("ReplacementChunks"), list):
+        items = tool_input["ReplacementChunks"]
+    else:
+        items = [tool_input]
+    out = []
+    for e in items:
+        if not isinstance(e, dict):
+            continue
+        old = e.get("old_string", e.get("TargetContent"))
+        new = e.get("new_string", e.get("ReplacementContent"))
+        if isinstance(old, str) and isinstance(new, str):
+            out.append((old, new, bool(e.get("replace_all") or e.get("AllowMultiple"))))
+    return out
+
+
+def edited_content(file_path, tool_input):
+    """The file's text after the edit, or None when it cannot be applied."""
+    path = Path(file_path).resolve()
+    if not FINDINGS_FILE.match(str(path)) or not path.is_file():
+        return None
+    text = path.read_text(encoding="utf-8", errors="replace")
+    edits = _edits(tool_input)
+    if not edits:
+        return None
+    for old, new, every in edits:
+        if not old or old not in text:
+            return None  # the tool itself will reject a non-matching edit
+        text = text.replace(old, new) if every else text.replace(old, new, 1)
+    return text
+
+
 def lost_findings(file_path, content):
     """Finding IDs present on disk but absent from the proposed content."""
     path = Path(file_path).resolve()
@@ -78,7 +117,7 @@ def deny_reason(lost, file_path):
     name = Path(file_path).name
     shown = ", ".join(lost[:12]) + (" …" if len(lost) > 12 else "")
     return (
-        f"Blocked: this Write would delete {len(lost)} finding(s) already in "
+        f"Blocked: this write would delete {len(lost)} finding(s) already in "
         f"{name} — {shown}. `Write` replaces the whole file, so a payload "
         "containing only the round you are working on destroys every earlier "
         "round's findings, which the report and the evidence chain both cite. "
@@ -96,7 +135,7 @@ def main():
     try:
         data = json.load(sys.stdin)
         is_agy, tool_name, tool_input = parse_event(data)
-        if tool_name not in WRITE_ONLY_TOOLS:
+        if tool_name not in WRITE_ONLY_TOOLS | EDIT_TOOLS:
             return
         file_path = (
             tool_input.get("file_path")
@@ -105,12 +144,17 @@ def main():
         )
         if not file_path:
             return
-        content = (
-            tool_input.get("content")
-            or tool_input.get("Content")
-            or tool_input.get("CodeContent")
-            or ""
-        )
+        if tool_name in EDIT_TOOLS:
+            content = edited_content(file_path, tool_input)
+            if content is None:
+                return
+        else:
+            content = (
+                tool_input.get("content")
+                or tool_input.get("Content")
+                or tool_input.get("CodeContent")
+                or ""
+            )
         lost = lost_findings(file_path, content)
         if lost:
             json.dump(
