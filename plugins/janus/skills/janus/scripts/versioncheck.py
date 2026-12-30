@@ -62,7 +62,10 @@ def source_locations(ref):
     return [m for m in SOURCE_LOC_RE.findall(ref or "") if not CASE_FILE_RE.search(m)]
 
 # A commit-sha pin — a precise version anchor without a dotted number.
-SHA_RE = re.compile(r"\b[0-9a-f]{7,40}\b")
+SHA_RE = re.compile(r"\b(?=[0-9]*[a-f])[0-9a-f]{7,40}\b")
+
+# Protocol versions (TLS 1.3, SSL 3.0, HTTP 1.1) are not product versions.
+PROTO_VERSION_RE = re.compile(r"\b(?:TLS|SSL|DTLS|HTTP)\s*v?\d+(?:\.\d+)?\b", re.I)
 
 FINDING_RE = re.compile(r"^#{1,6}\s+F\d+\b.*$", re.M)
 FIELD_RE = re.compile(r"^\s*[-*]\s*\*\*(?P<key>[\w /-]+)\*\*\s*:\s*(?P<val>.*)$")
@@ -76,7 +79,7 @@ def versions(text):
 def _pinned(ref):
     """A source Ref pins a version if any version token (in the NVR or the
     casket path — `sources-layered-ocp4.20/…`) or a commit sha appears."""
-    return bool(VERSION_RE.search(ref) or SHA_RE.search(ref))
+    return bool(VERSION_RE.search(PROTO_VERSION_RE.sub(" ", ref)) or SHA_RE.search(ref))
 
 
 def _family(token):
