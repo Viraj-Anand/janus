@@ -56,7 +56,7 @@ When running inside Google Antigravity (`agy`), use the native Antigravity tool 
 FRONTMATTER_RE = re.compile(r"^---\n(.*?\n)---\n(.*)$", re.S)
 
 HOOK_MATCHER_MAP = {
-    "Bash": "run_command",
+    "Bash|Monitor": "run_command",
     "Write|Edit|MultiEdit|NotebookEdit": (
         "write_to_file|write_file|replace_file_content|edit_file|"
         "multi_replace_file_content|notebook_edit"

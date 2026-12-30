@@ -2,6 +2,71 @@
 
 Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`).
 
+## 1.8.1 — 2026-12-31
+
+Closes holes found in a whole-project review: places where a boundary or
+gate could be passed without the check it promises.
+
+- **mcp-boundary: write tools under their current names.** GitHub writes
+  are now matched by verb (`*_write`, `create_`, `add_`, `merge_`, …), so
+  `issue_write`, `pull_request_review_write`,
+  `add_comment_to_pending_review` and `create_pull_request_with_copilot`
+  are denied; they were allowed. Atlassian servers' camelCase writes
+  (`createJiraIssue`, `transitionJiraIssue`, …) are denied alongside
+  `executeWrite` / `executeDestructive`. The unambiguous Kubernetes
+  mutations (`pods_exec`, `resources_delete`, …) are denied on any server
+  name, so registering the server as `ocp` or `kube` no longer opens them.
+- **mcp-boundary on Antigravity.** `mcp_<server>_<tool>` names whose
+  server contains `_` (`mcp_aws_mcp_aws___run_script`) are checked under
+  every split. A payload with no tool name, a `call_mcp_tool` that names
+  no server or tool, and lowercase `serverName` / `toolName` keys no
+  longer resolve to "nothing to check": the first two are denied
+  (fail-closed), the last is read.
+- **Shell hooks cover `Monitor`.** secret-safety and evidence-shell now
+  match `Bash|Monitor`; Monitor runs its command in the same shell.
+- **secret-safety** denies Secret dumps in any argument order and with
+  quoting stripped, through `go-template`, `template`, `custom-columns`
+  and a jsonpath over all of `.data`, plus kubeconfig credential reads
+  (`config view --raw|--flatten`, `whoami -t`, reading a kubeconfig
+  file). A single-key `-o jsonpath='{.data.<key>}'` stays allowed.
+- **findings-truncation** also checks Edit / MultiEdit (and Antigravity's
+  replace tools): an edit that blanks a `### F<N>:` block is denied.
+- **evidence-shell** sees through `./` and `//` path segments and a
+  `(cd … && …)` subshell.
+- **chain: the ledger's length is recorded.** Each append rewrites
+  `cases/<id>/chain.head`. Deleting `chain.jsonl` or cutting it back
+  (which turned a TAMPER into an "unsealed" warning that plain `seal`
+  then accepted) is now a `verify` FAIL, as is a missing ledger in a case
+  that already holds findings. A ledger line that is not a seal record is
+  reported instead of crashing.
+- **Lab approval: only the title counts.** `approvalcheck.py` and
+  `pipeline.py brief … lab-verify` read `APPROVED` / 承認済 from the
+  approval file's title only, and not when the title negates it
+  (`NOT APPROVED`, 未承認). A pending request whose body said "title it
+  APPROVED on approval" passed the gate.
+- **`handoff --status done --skip` accepts only `urlcheck`**, the one
+  network check. Skipping reportlint, approval or another case-computed
+  gate closed the case as done unchecked. `gates.py --skip` rejects a
+  name that is no check, and a `trust-unverified:` URL is WARN, not PASS.
+- **reportlint**: `jira-trace F9` where jira-trace has no F9 is a
+  `C1/ref` FAIL; it bound to another stage's F9. A HIGH hypothesis that
+  cites no resolvable finding is a `C1/basis` FAIL (was a warning). An
+  `### H2 (HIGH) …` heading without a separator starts its own block; it
+  was folded into H1 and borrowed its confidence.
+- **quotecheck** matches on token boundaries: `4.18.4` no longer matches
+  inside `4.18.41`. An attribution line with trailing text
+  (`> — findings/x.md F1`) is a FAIL; the quote above it was silently
+  skipped.
+- **Follow-up relaunch**: repeating a follow-up's own
+  `brief X --after P` / `--supplement-of P` is a free relaunch. The
+  refusal told the lead to brief a supplement, which charged a new run.
+- **validate.py** fails a grant that `mcp-boundary.py` would deny at call
+  time, and a `mcp__<server>__*` wildcard on a server that has write
+  tools (github, atlassian, openshift, slack, aws-support).
+- Docs: `rules/AGENTS.md` gives Antigravity the approval-file steps and
+  lists quotecheck in `freeze`; `pipeline-cli.md` notes that lab-verify
+  is charged against `max_stage_runs`.
+
 ## 1.8.0 — 2026-12-27
 
 - **md2pdf renders with ope only (breaking).** `md2pdf.sh` now always

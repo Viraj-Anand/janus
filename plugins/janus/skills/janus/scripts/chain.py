@@ -37,6 +37,15 @@ with an explanation instead of a bare permission error. `unlock` is the
 lead's explicit escape hatch for a legitimate revision
 (unlock → edit → re-seal → lock).
 
+Every append also rewrites `chain.head` next to the ledger: the entry
+count and the newest entry hash. The ledger cannot vouch for its own
+length -- cut it back to before a file's first record, or delete it,
+and the edited file reads as merely "unsealed", which `seal` then
+accepts as new. `verify` fails when the ledger is missing while a head
+(or case evidence) exists, or when it no longer reaches the recorded
+head. A case sealed before the head existed simply has none yet; the
+next seal writes it.
+
 `close` ends a case. Nothing else ever set `status: done`: SKILL.md
 step 7 wrote review-queue/DONE_<id>.md and stopped, and case.yaml was
 already locked at fan-in, so a lead that tried to edit the status was
@@ -69,6 +78,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 CHAIN_NAME = "chain.jsonl"
+HEAD_NAME = "chain.head"
 # Written by hooks/evidence-chain.py when an auto-seal fails; not evidence.
 HOOK_ERRORS = "chain-hook-errors.log"
 GENESIS = "0" * 64
@@ -109,10 +119,36 @@ def _parse(lines):
         if not line:
             continue
         try:
-            records.append(json.loads(line))
+            rec = json.loads(line)
         except json.JSONDecodeError:
             raise ChainError(f"malformed ledger line {i + 1}")
+        if not isinstance(rec, dict) or "file" not in rec:
+            raise ChainError(f"malformed ledger line {i + 1} (not a seal record)")
+        records.append(rec)
     return records
+
+
+def _write_head(case_dir, records_count, last_entry):
+    """Record the ledger's length and newest entry hash (see docstring)."""
+    head = Path(case_dir) / HEAD_NAME
+    tmp = head.with_name(HEAD_NAME + ".tmp")
+    tmp.write_text(
+        json.dumps({"count": records_count, "entry": last_entry}, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(tmp, head)
+
+
+def _read_head(case_dir):
+    """The recorded head as a dict, None when absent, {} when unreadable."""
+    head = Path(case_dir) / HEAD_NAME
+    if not head.is_file():
+        return None
+    try:
+        data = json.loads(head.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _default_targets(case_dir):
@@ -210,6 +246,8 @@ def seal(case_dir, paths=None, actor="lead", skip=(), reason=None):
             seq += 1
             sealed.append(rel)
         f.flush()
+        if sealed or (records and _read_head(case_dir) is None):
+            _write_head(case_dir, seq, prev)
     return sealed
 
 
@@ -272,6 +310,8 @@ def retire(case_dir, paths, actor="lead", reason=""):
             seq += 1
             retired.append(rel)
         f.flush()
+        if retired:
+            _write_head(case_dir, seq, prev)
     return retired
 
 
@@ -362,14 +402,42 @@ def verify(case_dir):
     case_dir = Path(case_dir).resolve()
     chain_path = case_dir / CHAIN_NAME
     problems, warnings = [], []
+    head = _read_head(case_dir)
     if not chain_path.is_file():
-        for p in _default_targets(case_dir):
-            warnings.append(f"unsealed (no ledger yet): {p.relative_to(case_dir)}")
+        targets = [str(p.relative_to(case_dir)) for p in _default_targets(case_dir)]
+        evidence = [t for t in targets if t != "case.yaml"]
+        if head is not None:
+            problems.append(
+                f"{CHAIN_NAME} is missing but {HEAD_NAME} records "
+                f"{head.get('count', '?')} entries — the ledger was deleted"
+            )
+        elif evidence:
+            problems.append(
+                f"{CHAIN_NAME} is missing but the case already holds evidence "
+                f"({', '.join(evidence[:5])}{' …' if len(evidence) > 5 else ''}) "
+                "— a ledger is created when the case is initialised"
+            )
+        for t in targets:
+            warnings.append(f"unsealed (no ledger yet): {t}")
         return problems, warnings
     try:
         records = _parse(chain_path.read_text(encoding="utf-8").splitlines())
     except ChainError as e:
         return [str(e)], warnings
+    if head is not None:
+        count = head.get("count")
+        if not isinstance(count, int) or count < 0:
+            problems.append(f"{HEAD_NAME} is unreadable — cannot check the ledger length")
+        elif len(records) < count:
+            problems.append(
+                f"ledger has {len(records)} entries but {HEAD_NAME} records {count} "
+                "— the ledger was truncated"
+            )
+        elif count and records[count - 1].get("entry") != head.get("entry"):
+            problems.append(
+                f"ledger entry {count - 1} does not match {HEAD_NAME} "
+                "— the ledger was rewritten"
+            )
 
     prev = GENESIS
     latest = {}
@@ -512,6 +580,9 @@ def main(argv):
             print(f"FAIL: {p}")
         if problems:
             return 1
+        if not (case_dir / CHAIN_NAME).is_file():
+            print(f"OK: no ledger yet and nothing to seal beyond case.yaml ({case_dir})")
+            return 0
         print(f"OK: chain intact ({case_dir / CHAIN_NAME})")
         return 0
     except ChainError as e:

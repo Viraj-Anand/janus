@@ -86,6 +86,39 @@ def test_chain():
             "an edited ledger record is detected",
         )
 
+    # Review 2026-12: cutting back or deleting the ledger hid a TAMPER as
+    # "unsealed", and plain `seal` then accepted the edited file as new.
+    with tempfile.TemporaryDirectory() as td:
+        case = Path(td) / "cases" / "2026-01-01-head"
+        (case / "findings").mkdir(parents=True)
+        (case / "case.yaml").write_text("id: head\n")
+        chain.seal(case, ["case.yaml"])
+        finding = case / "findings" / "a.md"
+        finding.write_text("F1\n")
+        chain.seal(case, [finding])
+        check(json.loads((case / "chain.head").read_text())["count"] == 2,
+              "seal records the ledger length in chain.head")
+        finding.write_text("edited\n")
+        ledger = case / "chain.jsonl"
+        ledger.write_text(ledger.read_text().splitlines()[0] + "\n")
+        problems, _ = chain.verify(case)
+        check(any("truncated" in p for p in problems),
+              "a ledger cut back before a file's first record is a FAIL")
+        ledger.unlink()
+        problems, _ = chain.verify(case)
+        check(any("deleted" in p for p in problems), "a deleted ledger is a FAIL")
+        (case / "chain.head").unlink()
+        problems, _ = chain.verify(case)
+        check(any("already holds evidence" in p for p in problems),
+              "no ledger and no head, but findings on disk, is still a FAIL")
+        bare = Path(td) / "cases" / "2026-01-01-bare"
+        bare.mkdir(parents=True)
+        (bare / "case.yaml").write_text("id: bare\n")
+        check(chain.verify(bare)[0] == [], "a fresh case with only case.yaml still verifies")
+        (bare / "chain.jsonl").write_text("[1]\n")
+        check(chain.verify(bare)[0] and "malformed" in chain.verify(bare)[0][0],
+              "a ledger line that is not a seal record is reported, not a crash")
+
 
 def test_findings_truncation_hook():
     """A Write that drops findings is denied; one that keeps them is not.
@@ -128,6 +161,20 @@ def test_findings_truncation_hook():
                                 "no findings here") == [],
             "non-findings paths are out of scope",
         )
+        # Review 2026-12: an Edit can delete a finding as surely as a Write.
+        cut = guard.edited_content(str(f), {"old_string": "### F81: b\n", "new_string": ""})
+        check(guard.lost_findings(str(f), cut) == ["F81"],
+              "an Edit that blanks a finding block is caught")
+        multi = guard.edited_content(str(f), {"edits": [
+            {"old_string": "### F80: a\n", "new_string": "### F80: a2\n"},
+            {"old_string": "### F140: c\n", "new_string": ""}]})
+        check(guard.lost_findings(str(f), multi) == ["F140"],
+              "a MultiEdit whose later edit drops a finding is caught")
+        keep = guard.edited_content(str(f), {"old_string": "b\n", "new_string": "b, amended\n"})
+        check(guard.lost_findings(str(f), keep) == [],
+              "an Edit that amends a finding body is allowed")
+        check(guard.edited_content(str(f), {"old_string": "absent", "new_string": ""}) is None,
+              "a non-matching Edit is left to the tool to reject")
 
 
 def test_retire():
@@ -263,6 +310,19 @@ def test_lock():
             and secret_hook.denied_reason("run_command", "oc get secret foo -o jsonpath='{.data.x}'") is None,
             "secret-safety hook guards both Claude Code (Bash) and Antigravity (run_command)",
         )
+        for cmd in ("oc get -o yaml secret foo", 'oc get "secret" foo -o "yaml"',
+                    'oc get secret foo -o go-template="{{.data}}"',
+                    "oc get secret foo -o custom-columns=D:.data",
+                    'oc get secret foo -o jsonpath="{.data}"', "kubectl get secret/foo -ojson",
+                    "oc config view --raw", "oc whoami -t", "cat ~/.kube/config"):
+            check(secret_hook.denied_reason("Bash", cmd) is not None,
+                  f"secret-safety denies {cmd!r}")
+        for cmd in ("oc get secret foo -o jsonpath='{.metadata.name}'", "oc get secret foo",
+                    "oc whoami", "oc --kubeconfig $KUBECONFIG get pods"):
+            check(secret_hook.denied_reason("Bash", cmd) is None,
+                  f"secret-safety allows {cmd!r}")
+        check(secret_hook.denied_reason("Monitor", "oc get secret foo -o yaml") is not None,
+              "secret-safety guards Monitor commands too")
         is_agy, tname, targs = secret_hook.parse_event(
             {"toolCall": {"name": "run_command", "args": {"CommandLine": "ls"}}}
         )
@@ -345,8 +405,13 @@ def test_evidence_shell_hook():
               and denied("rm findings/doc-search.md", case)
               and denied(f"echo x >{rel}/case.yaml"),
               "shell hook denies sed -i, tee -a, rm and a redirect onto sealed files")
-        check(denied("sed -i 's/a/b/' results/synthesis-en.md", case, "run_command"),
-              "shell hook also guards Antigravity run_command")
+        check(denied("sed -i 's/a/b/' results/synthesis-en.md", case, "run_command")
+              and denied("sed -i 's/a/b/' results/synthesis-en.md", case, "Monitor"),
+              "shell hook also guards Antigravity run_command and Monitor")
+        check(denied(f"sed -i 's/a/b/' {rel}/results/./synthesis-en.md")
+              and denied(f"sed -i 's/a/b/' {rel}/results//synthesis-en.md")
+              and denied(f"(cd {rel}/results && sed -i 's/a/b/' synthesis-en.md)"),
+              "shell hook sees through ./ and // segments and a subshell cd")
         check(not denied("oc get pods 2>&1 | tee audit/11-new.log", case)
               and not denied(f"echo x > {rel}/findings/new.md"),
               "shell hook allows creating new evidence files with a redirect")
@@ -445,6 +510,17 @@ def test_approvalcheck():
         problems, warnings, oks = ac.run(case)
         check(not problems and not warnings and oks,
               "approvalcheck: a marked approval file passes")
+        # Review 2026-12: the marker was matched anywhere in the file.
+        for body, what in [("# APPROVE — request\n\nOn approval, title it APPROVED <date>.\n",
+                            "a request body that mentions APPROVED"),
+                           ("# NOT APPROVED — rejected\n", "a NOT APPROVED title"),
+                           ("# 未承認 — 承認済になるまで待つ\n", "a 未承認 title")]:
+            (queue / "APPROVE_JANUS-901-lab.md").write_text(body)
+            problems, warnings, _ = ac.run(case)
+            check(not problems and warnings, f"approvalcheck: {what} is not an approval")
+        (queue / "APPROVE_JANUS-901-lab.md").write_text(
+            "---\ncase: JANUS-901\n---\n\n# APPROVED 2026-12-30 — lab\n")
+        check(not ac.run(case)[1], "approvalcheck: the title after YAML frontmatter counts")
 
 
 def test_hook_error_log():
@@ -500,6 +576,24 @@ def test_quotecheck():
             len(quotes) == 1 and quotes[0][0] == "findings/doc-search.md",
             "extract_quotes takes attributed blockquotes, skips plain ones",
         )
+        # Review 2026-12: plain substring matching let a drifted version
+        # pass (4.18.4 inside 4.18.41), and a loose attribution line made
+        # the quote above it a plain, unchecked blockquote.
+        saved = report.read_text()
+        report.write_text("> The VM fails on OCP 4.18.4\n> — findings/doc-search.md\n")
+        problems, _, _ = quotecheck.run(report)
+        check(problems and "not found verbatim" in problems[0],
+              "quotecheck: 4.18.4 does not match inside 4.18.41")
+        report.write_text("> VM fails on OCP 4.18.41 because\n> — findings/doc-search.md\n")
+        check(quotecheck.run(report)[0] == [],
+              "quotecheck: a quote ending on a token boundary still matches")
+        report.write_text("> Fabricated claim\n> — findings/doc-search.md F1\n")
+        problems, _, _ = quotecheck.run(report)
+        check(problems and "not in a checkable form" in problems[0],
+              "quotecheck: an attribution with trailing text is a FAIL, not a skipped quote")
+        check(quotecheck._contains("仮想マシンの起動に失敗する", "起動に失敗"),
+              "quotecheck: a quote cut from a Japanese sentence still matches")
+        report.write_text(saved)
         # Regression: making the attribution clickable (what the reader
         # actually wants) must not stop it being recognised as an
         # attribution — that silently turned every report into a
@@ -1662,6 +1756,18 @@ def test_reportlint():
           "reportlint: a link to a suffixed finding (#f8b-…) resolves to F8b")
     check(unknown == ["F99 (in doc-search.md)"],
           "reportlint: an unknown linked finding is reported once, not per link")
+    # Review 2026-12: a stage-named citation of an id that stage lacks fell
+    # through to the bare-id pass and bound to another stage's finding.
+    idx2 = {("doc-search", "F9"): {"file": "doc-search.md", "stage": "doc-search"},
+            ("jira-trace", "F1"): {"file": "jira-trace.md", "stage": "jira-trace"}}
+    keys, unknown, _ = rl.resolve_citations("per jira-trace F9", idx2)
+    check(keys == [] and unknown == ["F9 (in jira-trace)"],
+          "reportlint: `jira-trace F9` does not borrow doc-search's F9")
+    keys, _, _ = rl.resolve_citations("see F9", idx2)
+    check(keys == [("doc-search", "F9")], "reportlint: a plain bare F9 still resolves")
+    check(rl.HYPOTHESIS_RE.match("### H2 (HIGH) title") and rl.HYPOTHESIS_RE.match("### H3")
+          and not rl.HYPOTHESIS_RE.match("### Hypotheses"),
+          "reportlint: an H<n> heading without a separator starts its own block")
 
     problems, _ = problems_for(RL_REPORT.replace("## References", "## Sources"))
     check(any("References" in p and "C2/section" in p for p in problems),
@@ -1742,6 +1848,11 @@ def test_reportlint():
     check(any("ASSUMED findings only" in p for p in problems),
           "reportlint: MEDIUM on ASSUMED-only evidence is a FAIL")
 
+    problems, _ = problems_for(RL_REPORT.replace(
+        "- [docs] F1 — the timeout is documented\n- [drgn] F3 — the crash lands in the same path",
+        "- documented somewhere"))
+    check(any("ranks HIGH but cites no finding" in p for p in problems),
+          "reportlint: a HIGH hypothesis citing nothing is a C1/basis FAIL, not a warning")
     problems, _ = problems_for(RL_REPORT.replace("### H1: the probe times out (Confidence: HIGH)",
                                                  "### H1: the probe times out"))
     check(any("states no Confidence" in p for p in problems),
@@ -1905,6 +2016,13 @@ def test_sendback():
 
 def test_gates():
     gates = load("gates")
+    import contextlib, io
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        rc = gates.main(["gates.py", ".", "--skip", "chian"])
+    check(rc == 2 and "names no check" in buf.getvalue(), "gates: a misspelt --skip is an error")
+    check(gates.classify(0, ["trust-unverified: https://x (TLS ...)", "OK: 1 live"]) == "WARN",
+          "gates: a trust-unverified URL is WARN, not PASS")
     check(gates.classify(0, ["OK: 3/3 quotes verbatim"]) == "PASS", "gates: exit 0 + OK only is PASS")
     check(gates.classify(0, ["warning: x", "OK: y"]) == "WARN", "gates: a warning line is WARN")
     check(
@@ -2271,6 +2389,32 @@ def test_mcp_boundary_hook():
     check(mb.evaluate(json.dumps({"tool_name": "mcp__ansible__ansible_navigator", "tool_input": {}}),
                       "antigravity")[0] is True,
           "mcp-boundary: --host overrides the host the payload shape suggests")
+    # Write tools under their current names, matched by verb (review 2026-12)
+    cc = lambda t: json.dumps({"tool_name": t, "tool_input": {}})
+    for t in ("mcp__github__issue_write", "mcp__github__pull_request_review_write",
+              "mcp__github__add_comment_to_pending_review",
+              "mcp__github__create_pull_request_with_copilot",
+              "mcp__atlassian__createJiraIssue", "mcp__atlassian__transitionJiraIssue",
+              "mcp__ocp__pods_exec", "mcp__kube__resources_delete"):
+        check(mb.evaluate(cc(t))[1], f"mcp-boundary: {t} is denied")
+    for t in ("mcp__github__get_commit", "mcp__github__issue_read", "mcp__github__search_issues",
+              "mcp__atlassian__getJiraIssue", "mcp__atlassian__executeRead",
+              "mcp__ocp__pods_log", "mcp__alertmgr__create_silence"):
+        check(mb.evaluate(cc(t))[1] is None, f"mcp-boundary: {t} is allowed")
+    ag = lambda t: json.dumps({"toolCall": {"name": t, "args": {}}})
+    for t in ("mcp_plugin_aws-core_aws-mcp_aws___call_aws", "mcp_aws_mcp_aws___run_script",
+              "mcp_openshift_mcp_pods_exec"):
+        check(mb.evaluate(ag(t), "antigravity")[1],
+              f"mcp-boundary: Antigravity {t} is denied whatever the server/tool split")
+    check(mb.evaluate(ag("mcp_casket_read_file"), "antigravity")[1] is None,
+          "mcp-boundary: Antigravity read tool is still allowed")
+    for raw, what in [(json.dumps({"foo": 1}), "a payload with no tool"),
+                      (json.dumps({"toolCall": None}), "a null toolCall"),
+                      (agy({"serverName": "casket"}), "call_mcp_tool with no tool name")]:
+        check(mb.evaluate(raw, "antigravity")[1], f"mcp-boundary: Antigravity denies {what}")
+    check(mb.evaluate(agy({"serverName": "ocp", "toolName": "pods_exec", "arguments": {}}),
+                      "antigravity")[1],
+          "mcp-boundary: lowercase call_mcp_tool keys are still checked")
     check(mb.host_arg(["--host", "antigravity"]) == "antigravity"
           and mb.host_arg(["--host=claude-code"]) == "claude-code" and mb.host_arg([]) is None,
           "mcp-boundary: --host parses in both forms")
@@ -2727,6 +2871,12 @@ def test_pipeline():
         (queue / "DONE_P1.md").write_text("# DONE\n")
         rc, out = run("handoff", case, "--status", "done", "--skip", "urlcheck")
         check(rc == 1 and "gates.py has a FAIL" in out, "pipeline handoff: done needs gates.py to pass")
+        try:
+            rc, out = run("handoff", case, "--status", "done", "--skip", "reportlint")
+        except SystemExit as e:
+            rc, out = e.code, ""
+        check(rc not in (0, None) and "status: done" not in (case / "case.yaml").read_text(),
+              "pipeline handoff: only urlcheck may be skipped on the way to done")
         (queue / "NEEDS_HUMAN_P1.md").write_text("# NEEDS_HUMAN\n")
         rc, out = run("handoff", case, "--status", "needs_human")
         check(rc == 0 and "status: needs_human" in (case / "case.yaml").read_text()
@@ -2743,9 +2893,15 @@ def test_pipeline():
         run("brief", case2, "jira-trace", "--after", "source-trace")
         rc, out = run("brief", case2, "doc-search", "--after", "jira-trace")
         check(rc == 1 and "exceeds max_depth 2" in out, "pipeline brief: a hop past max_depth is refused")
+        n_runs = len(pl.investigation_runs(case2))
         rc, out = run("brief", case2, "jira-trace", "--after", "source-trace")
-        check(rc == 1 and "--supplement-of" in out,
-              "pipeline brief: a second run of a stage must be briefed as a supplement")
+        check(rc == 0 and len(pl.investigation_runs(case2)) == n_runs,
+              "pipeline brief: repeating a follow-up's own command is a free relaunch")
+        (case2 / "findings" / "doc-search.md").write_text(PIPE_FINDINGS.format(stage="doc-search", cid="P2"))
+        rc, out = run("brief", case2, "jira-trace", "--after", "doc-search")
+        check(rc == 1 and "--supplement-of" in out and "relaunch" in out,
+              "pipeline brief: the same stage from another parent must be a supplement")
+        (case2 / "findings" / "doc-search.md").unlink()
         (case2 / "findings" / "source-trace.md").write_text(PIPE_FINDINGS.format(stage="source-trace", cid="P2"))
         rc, out = run("brief", case2, "source-trace", "--supplement-of", "source-trace", "--source", "rpm")
         check(rc == 0 and "findings/source-trace-rpm-supplement.md" in out and "from F20" in out,
@@ -2823,6 +2979,16 @@ def test_validate_progressive_disclosure():
               "validate_report_templates: clean repo copy passes")
         check(not run_check(val.validate_okp_doc_id_sync, pdir),
               "validate_okp_doc_id_sync: clean repo copy passes")
+        check(not run_check(val.validate_tool_grants, pdir),
+              "validate_tool_grants: clean repo copy passes")
+        jt = pdir / "agents" / "jira-trace.md"
+        orig_jt = jt.read_text()
+        for grant, what in [("mcp__github__issue_write", "a tool mcp-boundary denies"),
+                            ("mcp__atlassian__*", "a wildcard on a write-capable server")]:
+            jt.write_text(orig_jt.replace("tools: [", f"tools: [{grant}, ", 1))
+            errs = run_check(val.validate_tool_grants, pdir)
+            check(any(grant in e for e in errs), f"validate_tool_grants: {what} fails")
+        jt.write_text(orig_jt)
 
         # 1. Orphan reference file is rejected
         orphan = pdir / "skills" / "janus" / "references" / "orphan-test.md"

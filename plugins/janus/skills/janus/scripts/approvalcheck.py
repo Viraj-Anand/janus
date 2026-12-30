@@ -15,8 +15,13 @@ reviewer or auditor would look for was missing.
         Not a report defect synthesize can fix: the lead records what
         happened in audit/ and raises NEEDS_HUMAN_<id>.md.
   warn  approval files exist but none carries an approval marker
-        (`APPROVED` or 承認済) — the file may be the request, never
-        answered. The lead marks the title when the human approves.
+        (`APPROVED` or 承認済) in its *title* — the file may be the
+        request, never answered. The lead marks the title when the human
+        approves. Only the title counts: the request body is written
+        before the human answers and may well say "title it APPROVED on
+        approval", which must not read as the approval itself. A title
+        that negates it (`NOT APPROVED`, `UNAPPROVED`, 未承認) does not
+        count either.
   OK    no lab-verify findings (no dynamic stage ran), or an approval
         file with a marker.
 
@@ -34,6 +39,24 @@ import sys
 from pathlib import Path
 
 MARKER = re.compile(r"\bAPPROVED\b|承認済")
+NEGATED = re.compile(r"\b(NOT|UN)[\s_-]*APPROVED\b|未承認|承認待ち|承認前", re.I)
+
+
+def title(text):
+    """The first non-blank line after any YAML frontmatter."""
+    lines = text.splitlines()
+    if lines and lines[0].strip() == "---":
+        for i in range(1, len(lines)):
+            if lines[i].strip() == "---":
+                lines = lines[i + 1:]
+                break
+    return next((ln.strip() for ln in lines if ln.strip()), "")
+
+
+def approved(text):
+    """Does this approval file's title carry an un-negated marker?"""
+    t = title(text)
+    return bool(MARKER.search(t)) and not NEGATED.search(t)
 
 
 def approval_files(case_dir):
@@ -66,10 +89,10 @@ def run(case_dir):
             "does not — lab work ran with no approval on record; record what was "
             "approved and when in audit/, and raise NEEDS_HUMAN"
         ], [], []
-    marked = [p for p in files if MARKER.search(p.read_text(encoding="utf-8", errors="replace"))]
+    marked = [p for p in files if approved(p.read_text(encoding="utf-8", errors="replace"))]
     if not marked:
         return [], [
-            "approval file(s) carry no APPROVED / 承認済 marker — the request may "
+            "approval file(s) carry no APPROVED / 承認済 marker in the title — the request may "
             "never have been answered: " + ", ".join(p.name for p in files)
         ], []
     return [], [], ["approval on record: " + ", ".join(p.name for p in marked)]
