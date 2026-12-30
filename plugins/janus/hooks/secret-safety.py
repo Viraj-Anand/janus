@@ -67,8 +67,12 @@ KUBE_SECRET_DUMP = _SecretDump()
 KUBECONFIG_READ = re.compile(
     r"\b(oc|kubectl)\b[^|;&]*\bconfig\s+view\b[^|;&]*--(raw|flatten)\b"
     r"|\b(oc|kubectl)\b[^|;&]*\bwhoami\b[^|;&]*(\s-t\b|--show-token\b)"
-    r"|\b(cat|less|more|head|tail|bat|strings|xxd|od|base64|grep|awk|sed)\b"
-    r"[^|;&]*(\.kube/config\b|\$\{?KUBECONFIG\b|\bkubeconfig\b)",
+    # A file reader in command position whose argument is a kubeconfig
+    # *path* (`~/.kube/config`, `$KUBECONFIG`, `auth/kubeconfig`), so prose
+    # in a heredoc that merely says "kubeconfig" is not a read.
+    r"|(?:^|[|;&(\n]|\$\()\s*(?:sudo\s+)?"
+    r"(cat|less|more|head|tail|bat|strings|xxd|od|base64|grep|awk|sed)\s"
+    r"[^|;&\n]*?(\.kube/config\b|\$\{?KUBECONFIG\b|/kubeconfig\b|(?<=\s)kubeconfig(?=\s*$))",
     re.I,
 )
 KUBE_SECRET_EXTRACT = re.compile(

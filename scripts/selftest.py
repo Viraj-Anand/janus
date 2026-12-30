@@ -318,7 +318,8 @@ def test_lock():
             check(secret_hook.denied_reason("Bash", cmd) is not None,
                   f"secret-safety denies {cmd!r}")
         for cmd in ("oc get secret foo -o jsonpath='{.metadata.name}'", "oc get secret foo",
-                    "oc whoami", "oc --kubeconfig $KUBECONFIG get pods"):
+                    "oc whoami", "oc --kubeconfig $KUBECONFIG get pods",
+                    "gh pr create --body 'chain.head; kubeconfig reads are denied'"):
             check(secret_hook.denied_reason("Bash", cmd) is None,
                   f"secret-safety allows {cmd!r}")
         check(secret_hook.denied_reason("Monitor", "oc get secret foo -o yaml") is not None,
