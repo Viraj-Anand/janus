@@ -2,6 +2,23 @@
 
 Versions refer to the `janus` plugin (`plugins/janus/.claude-plugin/plugin.json`).
 
+## 1.8.2 — 2027-01-01
+
+Makes room in the janus SKILL.md, which sat about 2 bytes under the
+24,000-byte body cap Antigravity enforces (now ~21,000 bytes).
+
+- **The Stage contract moved to `references/stage-contract.md`.**
+  `pipeline.py brief` reads it from there and still copies it verbatim
+  into every investigation brief; the lead reads it only before writing a
+  step-5a supplement. Edit the contract only in that file.
+- **case.yaml optional fields moved to `references/case-yaml.md`.**
+  SKILL.md keeps the field names, the defaults and the never-reopen rule
+  for a `done` case.
+- **What a brief contains** is listed in `references/pipeline-cli.md`
+  instead of SKILL.md steps 3, 6 and 6a.
+- **`validate.py` warns above 22,000 bytes** of SKILL.md body, so the next
+  squeeze shows up before the 24,000-byte check fails.
+
 ## 1.8.1 — 2026-12-31
 
 Closes holes found in a whole-project review: places where a boundary or

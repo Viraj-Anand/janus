@@ -2617,7 +2617,7 @@ def test_pipeline():
           "pipeline: every track maps to a stage in the SKILL.md roster")
     check(pl.stage_contract().startswith(
         "Stage contract:\n1. Write cases/<id>/findings/<stage>.md FIRST"),
-        "pipeline: the Stage contract is read out of SKILL.md")
+        "pipeline: the Stage contract is read out of references/stage-contract.md")
 
     with tempfile.TemporaryDirectory() as td:
         cases = Path(td) / "cases"
