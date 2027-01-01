@@ -27,6 +27,11 @@ def error(msg: str) -> None:
     print(f"  ERROR: {msg}", file=sys.stderr)
 
 
+def warn(msg: str) -> None:
+    """A notice that does not fail the build."""
+    print(f"  WARN: {msg}", file=sys.stderr)
+
+
 def rel(path: Path) -> str:
     return str(path.relative_to(REPO_ROOT))
 
@@ -72,6 +77,9 @@ def parse_frontmatter(md: Path) -> dict | None:
 
 
 SKILL_BODY_MAX_BYTES = 24_000
+# Warn well before the hard cap, so the next squeeze shows up as a notice
+# while there is still room to move detail into references/.
+SKILL_BODY_WARN_BYTES = 22_000
 
 
 def parse_tools(fm: dict) -> set[str]:
@@ -119,6 +127,13 @@ def validate_named_md(md: Path, kind: str) -> None:
                     f"{rel(md)} body is {body_bytes} bytes (>{SKILL_BODY_MAX_BYTES}); "
                     "Antigravity truncates SKILL.md bodies past 24,000 bytes — "
                     "move detail to references/"
+                )
+            elif body_bytes > SKILL_BODY_WARN_BYTES:
+                warn(
+                    f"{rel(md)} body is {body_bytes} bytes, within "
+                    f"{SKILL_BODY_MAX_BYTES - body_bytes} of the "
+                    f"{SKILL_BODY_MAX_BYTES}-byte Antigravity cap — "
+                    "move conditional detail to references/ now"
                 )
 
 

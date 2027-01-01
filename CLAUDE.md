@@ -126,8 +126,8 @@ agents outside it.
   tools at call time. `APPROVE_<id>.md` stays lab-verify's.
 - **The lead's mechanical steps are a script, its judgment is not.**
   `pipeline.py` does case creation (`init` writes, seals and caselints
-  `case.yaml`), deterministic stage briefs (`brief` renders SKILL.md's
-  Stage contract verbatim with paths resolved, the stage's playbook
+  `case.yaml`), deterministic stage briefs (`brief` renders the Stage
+  contract from `references/stage-contract.md` verbatim with paths resolved, the stage's playbook
   paths, and the `mode:` report template for synthesize, into
   `audit/briefs/`), `status`, the fan-in `freeze` (lint → quotecheck → chain
   verify → `audit/anchor-map.tsv` → seal → lock) and the `handoff` close. Which
@@ -310,7 +310,10 @@ stay usable. Preserve that property when touching them.
   resolves against the skill it is written in — the janus skill for
   agents — so cite another skill's file as `gslides/references/…`.
   The roster and Model strategy tables must stay in the janus SKILL.md —
-  `validate.py` parses them there.
+  `validate.py` parses them there. Every SKILL.md body is capped at
+  24,000 bytes (Antigravity truncates past that); `validate.py` warns
+  above 22,000, which is the signal to move conditional detail out
+  before the next edit fails.
 - **Versioning**: bump `plugins/janus/.claude-plugin/plugin.json`, run
   `python3 scripts/sync-agy-agents.py --tracked` so
   `plugins/janus/plugin.json` follows, and add a `CHANGELOG.md` entry in

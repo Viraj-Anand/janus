@@ -37,6 +37,22 @@ The script's docstring is the full reference; this is the working subset.
   function `caselint.py` validates with. Raising a limit is the human's
   call, made in `case.yaml`.
 
+## What a brief contains
+
+- The output contract: write `findings/<stage>.md`, then `SendMessage` /
+  `send_message`; on failure `status: partial|failed`.
+- Investigation stages: the stage contract from
+  `references/stage-contract.md`, with `<id>` / `<stage>` /
+  `<skill-dir>` resolved, plus the absolute paths of the stage's
+  playbooks — and for doc-search `references/doc-search-azure.md` /
+  `-aws.md` for the platform `case.yaml` names (`--platform` overrides).
+- synthesize: the path of `audit/anchor-map.tsv` (never pasted), the
+  `mode:` report template, `report-revision.md`, and the
+  `reportlint.py` / `linkcheck.py` / `quotecheck.py` runs it does on its
+  own report. localize: the anchor map plus its `prosecheck.py` /
+  `linkcheck.py` / `quotecheck.py` / `reportlint.py` runs.
+- Every `--append FILE`, copied verbatim.
+
 ## Refusals that are not budget
 
 - `lab-verify`: needs `review-queue/APPROVE_<id>*.md` carrying `APPROVED`

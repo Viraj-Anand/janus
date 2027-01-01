@@ -24,7 +24,8 @@ init     writes cases/<id>/case.yaml (+ artifacts/ audit/ findings/
          only through tracked Edit calls.
 brief    renders a stage brief deterministically and writes a copy to
          cases/<id>/audit/briefs/<output-stem>.md. Investigation stages get
-         the Stage contract copied verbatim out of SKILL.md with `<id>`,
+         the Stage contract copied verbatim out of
+         references/stage-contract.md with `<id>`,
          `<stage>` and `<skill-dir>` resolved; doc-search and source-trace
          get the absolute paths of their tool playbooks
          (references/playbook-*.md), and doc-search also of
@@ -97,6 +98,7 @@ HERE = Path(__file__).resolve().parent
 SKILL_DIR = HERE.parent
 SKILL_MD = SKILL_DIR / "SKILL.md"
 REFERENCES = SKILL_DIR / "references"
+STAGE_CONTRACT_MD = REFERENCES / "stage-contract.md"
 
 REPORT_STAGES = ("synthesize", "localize")
 # The composition table in SKILL.md, one track at a time. A track maps to
@@ -235,10 +237,10 @@ def investigation_stages():
 
 
 def stage_contract():
-    """The Stage contract block from SKILL.md, verbatim."""
-    m = CONTRACT_RE.search(SKILL_MD.read_text(encoding="utf-8"))
+    """The Stage contract block from references/stage-contract.md, verbatim."""
+    m = CONTRACT_RE.search(STAGE_CONTRACT_MD.read_text(encoding="utf-8"))
     if not m:
-        raise PipelineError(f"no ``` Stage contract: ``` block found in {SKILL_MD}")
+        raise PipelineError(f"no ``` Stage contract: ``` block found in {STAGE_CONTRACT_MD}")
     return m.group(1).rstrip("\n")
 
 
