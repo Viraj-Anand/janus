@@ -27,6 +27,11 @@ def error(msg: str) -> None:
     print(f"  ERROR: {msg}", file=sys.stderr)
 
 
+def warn(msg: str) -> None:
+    """A notice that does not fail the build."""
+    print(f"  WARN: {msg}", file=sys.stderr)
+
+
 def rel(path: Path) -> str:
     return str(path.relative_to(REPO_ROOT))
 
@@ -72,6 +77,9 @@ def parse_frontmatter(md: Path) -> dict | None:
 
 
 SKILL_BODY_MAX_BYTES = 24_000
+# Warn well before the hard cap, so the next squeeze shows up as a notice
+# while there is still room to move detail into references/.
+SKILL_BODY_WARN_BYTES = 22_000
 
 
 def parse_tools(fm: dict) -> set[str]:
@@ -119,6 +127,13 @@ def validate_named_md(md: Path, kind: str) -> None:
                     f"{rel(md)} body is {body_bytes} bytes (>{SKILL_BODY_MAX_BYTES}); "
                     "Antigravity truncates SKILL.md bodies past 24,000 bytes — "
                     "move detail to references/"
+                )
+            elif body_bytes > SKILL_BODY_WARN_BYTES:
+                warn(
+                    f"{rel(md)} body is {body_bytes} bytes, within "
+                    f"{SKILL_BODY_MAX_BYTES - body_bytes} of the "
+                    f"{SKILL_BODY_MAX_BYTES}-byte Antigravity cap — "
+                    "move conditional detail to references/ now"
                 )
 
 
@@ -702,6 +717,25 @@ def validate_model_aliases(plugin_dir: Path) -> None:
                 error(f"{rel(path)}:{n}: pinned model ID '{m.group(0)}' — use a family alias")
 
 
+# Servers with write tools: a `mcp__<server>__*` grant on one of these is
+# never read-only. The exact-name checks above cover the IaC servers.
+WRITE_CAPABLE_SERVERS = {
+    "github", "atlassian", "openshift-mcp", "openshift-mcp-server", "kubernetes",
+    "slack", "aws-support", "awslabs_aws-support-mcp-server",
+}
+
+
+def _boundary(plugin_dir: Path):
+    """hooks/mcp-boundary.py, so a grant the hook would deny at call time
+    fails the build instead (one list, two enforcement points)."""
+    import importlib.util
+    path = plugin_dir / "hooks" / "mcp-boundary.py"
+    spec = importlib.util.spec_from_file_location("mcp_boundary", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def validate_tool_grants(plugin_dir: Path) -> None:
     """No agent may hold a tool that provisions infrastructure.
 
@@ -709,6 +743,7 @@ def validate_tool_grants(plugin_dir: Path) -> None:
     authors, lab-verify executes behind the approval gate. A grant that
     lets any agent apply IaC directly collapses that boundary silently,
     so it fails the build rather than relying on prompt discipline."""
+    boundary = _boundary(plugin_dir)
     for agent_md in sorted(plugin_dir.glob("agents/*.md")):
         fm = parse_frontmatter(agent_md)
         if fm is None:
@@ -717,6 +752,18 @@ def validate_tool_grants(plugin_dir: Path) -> None:
         for tool, why in FORBIDDEN_TOOL_GRANTS.items():
             if tool in granted:
                 error(f"{rel(agent_md)} grants '{tool}' — {why}")
+        for tool in sorted(granted):
+            m = re.fullmatch(r"mcp__([\w-]+)__\*", tool)
+            if m and m.group(1) in WRITE_CAPABLE_SERVERS and tool not in FORBIDDEN_TOOL_GRANTS:
+                error(
+                    f"{rel(agent_md)} grants '{tool}' — a wildcard on a server that "
+                    "exposes write tools grants them too; enumerate the read tools"
+                )
+            elif tool.startswith("mcp__") and not tool.endswith("*"):
+                reason = boundary.denied_reason(tool, {})
+                if reason:
+                    error(f"{rel(agent_md)} grants '{tool}', which hooks/mcp-boundary.py "
+                          f"denies at call time — drop the grant ({reason})")
 
 
 OKP_PLAYBOOK = "references/playbook-okp.md"

@@ -48,7 +48,7 @@ CHECKS = [
     ("linkcheck", "linkcheck.py", "report"),
     ("prosecheck", "prosecheck.py", "case"),
 ]
-WARN_PREFIXES = ("warning:", "gated:", "unverified-anchor:")
+WARN_PREFIXES = ("warning:", "gated:", "unverified-anchor:", "trust-unverified:")
 NOTICE_PREFIXES = ("notice:", "note:")
 
 
@@ -107,6 +107,11 @@ def main(argv):
         i += 1
     if len(positional) != 1:
         print("usage: gates.py cases/<id> [--skip NAME ...] [--verbose]")
+        return 2
+    unknown = sorted(skip - {name for name, _, _ in CHECKS})
+    if unknown:
+        print(f"error: --skip names no check: {', '.join(unknown)} "
+              f"(checks: {', '.join(n for n, _, _ in CHECKS)})")
         return 2
     case_dir = Path(positional[0])
     if not case_dir.is_dir():

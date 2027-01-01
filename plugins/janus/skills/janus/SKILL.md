@@ -82,12 +82,7 @@ cases/<id>/
 The **lead creates `cases/<id>/case.yaml` at intake**; no stage ever writes it.
 `id` is the next number in *this* project's `cases/` (never continued from a lessons tag). Required fields: `id`, `received_at`, `mode` (`artifact` | `theme`), `status` (`intake` / `scheduled` / `in_progress` / `needs_human` / `done` / `failed`). `mode: artifact` requires `artifacts.vmcore`; `mode: theme` requires `theme`. `tracks` drives pipeline composition. Real binaries (`vmcore`/`vmlinux`) are never committed to git.
 
-Optional fields:
-- `version_scope` — product version(s) in scope, grouped by product (e.g. `OCP: ["4.20"]`, `RHEL: ["9.6"]`). A scope entry matches its own z-streams (`4.16` covers `4.16.55`); `versioncheck.py` uses it to flag off-scope drift.
-- `related_cases` — ids of earlier cases this one continues. A `done` case is never reopened for a new objective: new scope gets a new case naming the old one here.
-- `cluster_context` — kubeconfig context cluster-diag reads; required with the `cluster` track (caselint FAILs without it).
-- `report_language` — `en` (default) or `ja`. Headings, table headers and the label vocabulary stay English in both modes (gate C2/section and mechanical checks read them by name). `ja` composes `localize` and enables `prosecheck.py`.
-- `max_stage_runs` (default `8`), `max_depth` (default `3`) — the step-5 loop budget: investigation stage runs, and follow-up hops deep. `caselint.py` FAILs a non-positive-integer; `pipeline.py brief` enforces both.
+Optional fields — `version_scope`, `related_cases`, `cluster_context` (required with the `cluster` track), `report_language` (`en` default, or `ja`), `max_stage_runs` / `max_depth` (the step-5 budget, defaults 8 / 3): read `references/case-yaml.md` before setting any of them. A `done` case is never reopened for a new objective: new scope gets a new case naming the old one in `related_cases`.
 
 ---
 
@@ -164,42 +159,7 @@ Launch the approved static stages (and `cluster-diag`) simultaneously as backgro
 python3 <skill-dir>/scripts/pipeline.py brief cases/<id> <stage> [--append <file> ...]
 ```
 
-`brief` copies itself to `audit/briefs/` and fills in the output contract (`findings/<stage>.md`, then `SendMessage` / `send_message`; on failure `status: partial|failed`), the stage contract below with `<id>`/`<stage>`/`<skill-dir>` resolved, absolute paths of the stage's playbooks, plus `references/doc-search-azure.md` / `-aws.md` per platform `case.yaml` names. The lead adds with `--append` (copied verbatim, never by path) relevant `janus-lessons` entries and, for OpenShift symptoms, `ocp-triage-heuristics` sections with 🔍/⚠️ tags kept (⚠️ is report-only).
-
-**The stage contract** (`brief` reads it from this file — edit it only here):
-
-```
-Stage contract:
-1. Write cases/<id>/findings/<stage>.md FIRST, then run
-   python3 <skill-dir>/scripts/findings.py lint cases/<id>/findings/<stage>.md
-   and fix every FAIL before SendMessage (a completion notice, not the
-   result). Create and change findings/ and results/ files only with
-   Write or Edit — never a shell redirect, heredoc, script or `sed -i`,
-   and that includes one-line frontmatter updates such as tool_calls or
-   duration_s. The evidence chain seals only Write/Edit; any other write
-   to a sealed file reads as tampering and stops the case at NEEDS_HUMAN.
-1a. If your findings file already exists — you are a resumed stage, or a
-   later round — **append with Edit**. A `Write` replaces the file
-   wholesale, so a payload holding only your current round silently
-   deletes every earlier one. The evidence chain will not catch it:
-   Write is a tracked tool, so the smaller file seals as a legitimate
-   change. A PreToolUse hook denies the obvious case, but it is a
-   backstop, not a licence to reach for Write first.
-2. VERIFIED requires tool output you observed in this session. Never
-   promote a Basis without new evidence.
-3. A tool failure (timeout, unreachable, not indexed) or an unexplored
-   layer/phase/angle is a Gap with a reason, never a Negative Result.
-   Attempt at least one scoped fallback before recording either.
-4. Negative results are evidence — report them explicitly.
-5. Downloads, clones and scratch output go under cases/<id>/artifacts/,
-   never /tmp or findings/.
-6. A hook captures document-reading MCP results verbatim to
-   cases/<id>/audit/source-<NNN>-<server>-<tool>.md and names the file.
-   Quote what a claim rests on from it; run quotecheck.py on your file:
-     > <text copied from the capture>
-     > — audit/source-<NNN>-<server>-<tool>.md#L<a>-L<b>
-   Details: <skill-dir>/references/source-capture.md.
-```
+`brief` writes a copy to `audit/briefs/` and fills in the output contract, the stage contract (`references/stage-contract.md`) and the stage's playbook paths (full list: `references/pipeline-cli.md`). The lead adds with `--append` (copied verbatim, never by path) relevant `janus-lessons` entries and, for OpenShift symptoms, `ocp-triage-heuristics` sections with 🔍/⚠️ tags kept (⚠️ is report-only).
 
 ### 4. Gate dynamic stages
 
@@ -235,7 +195,7 @@ Follow-ups are static-track only. A supplement writes `<stage>-<source>-suppleme
 
 ### 5a. Lead-side supplemental searches
 
-When a stage fails or returns `status: partial` with MCP gaps the lead's own session can reach, the lead runs those searches itself and writes `<stage>-<source>-supplement.md` (`supplement_of:` / `source:` frontmatter, findings from F20 in blocks of 10). Read `references/findings-format.md` first; run `findings.py lint` on it after.
+When a stage fails or returns `status: partial` with MCP gaps the lead's own session can reach, the lead runs those searches itself and writes `<stage>-<source>-supplement.md` (`supplement_of:` / `source:` frontmatter, findings from F20 in blocks of 10). Read `references/findings-format.md` and `references/stage-contract.md` first; run `findings.py lint` on it after.
 
 ### 6. Launch synthesize
 
@@ -246,11 +206,11 @@ python3 <skill-dir>/scripts/pipeline.py freeze cases/<id>
 python3 <skill-dir>/scripts/pipeline.py brief cases/<id> synthesize --append cases/<id>/audit/dropped-stages.md  # when it exists
 ```
 
-`freeze` runs findings lint, quotecheck and `chain.py verify`, writes `audit/anchor-map.tsv`, then seals and locks — nothing if a step fails. The brief names `audit/anchor-map.tsv` (never pasted), the `mode:` report template, and the `reportlint.py` / `linkcheck.py` / `quotecheck.py` runs `synthesize` does on its own report. **Synthesize always writes in English**: `results/synthesis.md` for `en`; `results/synthesis-en.md` for `ja`, then step 6a. A send-back revision re-runs `brief … synthesize` (a relaunch, not charged).
+`freeze` lints, quotechecks, verifies, writes `audit/anchor-map.tsv`, then seals and locks — nothing if a step fails. **Synthesize always writes in English**: `results/synthesis.md` for `en`; `results/synthesis-en.md` for `ja`, then step 6a. A send-back revision re-runs `brief … synthesize` (a relaunch, not charged).
 
 ### 6a. Launch localize (only when `report_language` ≠ `en`)
 
-After `results/synthesis-en.md` exists, launch `localize` with `pipeline.py brief cases/<id> localize` (anchor map plus its `prosecheck.py` / `linkcheck.py` / `quotecheck.py` / `reportlint.py` runs).
+After `results/synthesis-en.md` exists, launch `localize` with `pipeline.py brief cases/<id> localize`.
 
 **Do not specify a Japanese prose style in the brief** — style is governed by `scripts/textlintrc.json` (である調 by default).
 

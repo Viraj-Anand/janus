@@ -76,6 +76,35 @@ ATTRIBUTION = re.compile(
 )
 
 
+# An attribution line in a shape ATTRIBUTION does not accept (trailing
+# `F1`, `(F1)`, prose after the path). Without this it read as a plain
+# blockquote and the quote above it went unchecked, silently.
+LOOSE_ATTRIBUTION = re.compile(r"^>\s*[—–-]{1,2}\s*.*(?:findings|audit)/")
+
+
+def _ascii_word(ch):
+    return ch.isascii() and ch.isalnum()
+
+
+def _contains(hay, needle):
+    """`needle` occurs in `hay` on token boundaries: `4.18.4` must not match
+    inside `4.18.41`, nor `on 4.1` inside `on 4.18`. Only ASCII letters and
+    digits count as word characters, so a quote cut from the middle of a
+    Japanese sentence still matches."""
+    if not needle:
+        return False
+    i = hay.find(needle)
+    while i != -1:
+        before = hay[i - 1] if i else ""
+        after = hay[i + len(needle)] if i + len(needle) < len(hay) else ""
+        ok_before = not (before and _ascii_word(before) and _ascii_word(needle[0]))
+        ok_after = not (after and _ascii_word(after) and _ascii_word(needle[-1]))
+        if ok_before and ok_after:
+            return True
+        i = hay.find(needle, i + 1)
+    return False
+
+
 def _normalize(text):
     return " ".join(text.split())
 
@@ -166,6 +195,8 @@ def extract_quotes(text):
 def _from_block(block, start):
     m = ATTRIBUTION.match(block[-1])
     if not m:
+        if LOOSE_ATTRIBUTION.match(block[-1]):
+            return [(None, block[-1].strip(), start)]
         return []  # a plain blockquote, not an evidence quote
     body = _normalize(" ".join(line.lstrip(">").strip() for line in block[:-1]))
     return [(m.group("link") or m.group("plain"), body, start)]
@@ -187,6 +218,13 @@ def run(report_path, findings_mode=False):
     sources = {}
     for raw, body, line_no in quotes:
         where = f"{report_path.name}:{line_no}"
+        if raw is None:
+            problems.append(
+                f"{where}: attribution `{body}` is not in a checkable form — "
+                "end the quote with exactly `> — [F<N>](../findings/<file>.md#f<n>-…)` "
+                "or `> — findings/<file>.md`, nothing after it"
+            )
+            continue
         src = source_path(raw, report_path, case_dir)
         if src is None:
             problems.append(
@@ -217,7 +255,7 @@ def run(report_path, findings_mode=False):
                     f"({len(lines)} lines)"
                 )
                 continue
-            if quoted in _comparable("\n".join(lines[start - 1:end]), src):
+            if _contains(_comparable("\n".join(lines[start - 1:end]), src), quoted):
                 ok += 1
                 continue
             hit = _locate(lines, quoted, src)
@@ -227,7 +265,7 @@ def run(report_path, findings_mode=False):
                     f"L{start}-L{end} (found from L{hit}) — fix the range"
                 )
                 continue
-        elif quoted in _comparable("\n".join(lines), src):
+        elif _contains(_comparable("\n".join(lines), src), quoted):
             ok += 1
             continue
         problems.append(
@@ -247,7 +285,7 @@ def _locate(lines, quoted, src, span=400):
     found = None
     for i in range(1, len(lines) + 1):
         window = _comparable("\n".join(lines[i - 1:i - 1 + span]), src)
-        if quoted in window:
+        if _contains(window, quoted):
             found = i
         elif found is not None:
             return found

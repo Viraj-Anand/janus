@@ -16,7 +16,7 @@ same way every time and leaves the lead only the judgment calls.
     pipeline.py freeze <case-dir> [--failed STAGE ... --reason TEXT]
     pipeline.py usage <case-dir> <run> [--total-tokens N ...] [--ended-at now|ISO] [--host H]
     pipeline.py metrics <case-dir | cases-dir> [--json]
-    pipeline.py handoff <case-dir> --status done|needs_human [--skip CHECK ...]
+    pipeline.py handoff <case-dir> --status done|needs_human [--skip urlcheck]
 
 init     writes cases/<id>/case.yaml (+ artifacts/ audit/ findings/
          results/), runs caselint.py on it, and seals it. Refuses to
@@ -24,7 +24,8 @@ init     writes cases/<id>/case.yaml (+ artifacts/ audit/ findings/
          only through tracked Edit calls.
 brief    renders a stage brief deterministically and writes a copy to
          cases/<id>/audit/briefs/<output-stem>.md. Investigation stages get
-         the Stage contract copied verbatim out of SKILL.md with `<id>`,
+         the Stage contract copied verbatim out of
+         references/stage-contract.md with `<id>`,
          `<stage>` and `<skill-dir>` resolved; doc-search and source-trace
          get the absolute paths of their tool playbooks
          (references/playbook-*.md), and doc-search also of
@@ -97,6 +98,7 @@ HERE = Path(__file__).resolve().parent
 SKILL_DIR = HERE.parent
 SKILL_MD = SKILL_DIR / "SKILL.md"
 REFERENCES = SKILL_DIR / "references"
+STAGE_CONTRACT_MD = REFERENCES / "stage-contract.md"
 
 REPORT_STAGES = ("synthesize", "localize")
 # The composition table in SKILL.md, one track at a time. A track maps to
@@ -235,10 +237,10 @@ def investigation_stages():
 
 
 def stage_contract():
-    """The Stage contract block from SKILL.md, verbatim."""
-    m = CONTRACT_RE.search(SKILL_MD.read_text(encoding="utf-8"))
+    """The Stage contract block from references/stage-contract.md, verbatim."""
+    m = CONTRACT_RE.search(STAGE_CONTRACT_MD.read_text(encoding="utf-8"))
     if not m:
-        raise PipelineError(f"no ``` Stage contract: ``` block found in {SKILL_MD}")
+        raise PipelineError(f"no ``` Stage contract: ``` block found in {STAGE_CONTRACT_MD}")
     return m.group(1).rstrip("\n")
 
 
@@ -455,11 +457,11 @@ def _gate(case_dir, case, stage, existing):
         ac = _load("approvalcheck")
         _, files = ac.approval_files(case_dir)
         marked = [p for p in files
-                  if ac.MARKER.search(p.read_text(encoding="utf-8", errors="replace"))]
+                  if ac.approved(p.read_text(encoding="utf-8", errors="replace"))]
         if not marked:
             raise PipelineError(
                 f"lab-verify is a dynamic stage: no review-queue/APPROVE_{case_dir.name}.md "
-                "carrying an APPROVED marker — present the approval request and wait "
+                "whose title carries an APPROVED marker — present the approval request and wait "
                 "for the human (SKILL.md step 4)"
             )
         if any(r.get("stage") == "iac-author" for r in existing) and not (
@@ -496,9 +498,16 @@ def plan_run(case_dir, case, stage, after=None, supplement_of=None, source=None)
     output = _output(case, stage, supplement_of, source)
     previous = [r for r in existing if r.get("output") == output]
 
-    if previous and parent is None:
+    same_hop = previous and (
+        parent is None
+        or (supplement_of and previous[-1].get("supplement_of") == supplement_of)
+        or (after and not supplement_of and previous[-1].get("after") == after)
+    )
+    if same_hop:
         # A relaunch of a run already paid for (resume, quota recovery,
         # synthesize send-back): same output, same depth, no new charge.
+        # Repeating the original `--after P` / `--supplement-of P` command
+        # is the same relaunch, not a new hop.
         meta = dict(previous[-1])
         meta.pop("brief", None)
         meta["relaunches"] = int(meta.get("relaunches", 0)) + 1
@@ -507,8 +516,10 @@ def plan_run(case_dir, case, stage, after=None, supplement_of=None, source=None)
         return meta, False
     if previous:
         raise PipelineError(
-            f"{output} was already briefed — a same-stage follow-up is a supplement: "
-            f"brief it with --supplement-of {supplement_of or stage} --source <tag>"
+            f"{output} was already briefed from another parent — to relaunch that run "
+            f"(free), repeat its original command or drop --after/--supplement-of; a new "
+            f"same-stage follow-up is a supplement: --supplement-of {supplement_of or stage} "
+            "--source <tag>"
         )
 
     depth = 1
@@ -1197,6 +1208,9 @@ def queue_files(case_dir, prefix):
             if (q / name).is_file()]
 
 
+HANDOFF_SKIPPABLE = ("urlcheck",)
+
+
 def cmd_handoff(args):
     case_dir = Path(args.case_dir)
     load_case(case_dir)
@@ -1301,7 +1315,11 @@ def parser():
     h = sub.add_parser("handoff", help="check gates and the review-queue file, then close")
     h.add_argument("case_dir")
     h.add_argument("--status", required=True, choices=("done", "needs_human"))
-    h.add_argument("--skip", action="append", metavar="CHECK", help="passed to gates.py")
+    # Only the network check may be skipped on the way to `done`: an
+    # offline install cannot run urlcheck, but every other gate is computed
+    # from the case tree and a skipped one would close the case unchecked.
+    h.add_argument("--skip", action="append", metavar="CHECK", choices=HANDOFF_SKIPPABLE,
+                   help="passed to gates.py; only " + ", ".join(HANDOFF_SKIPPABLE))
     return p
 
 

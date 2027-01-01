@@ -6,7 +6,11 @@ Each case carries an append-only hash ledger, `cases/<id>/chain.jsonl`:
 every record holds the sha256 of one evidence file plus the hash of the
 previous record, blockchain-style. It makes edits **visible, never
 impossible** — a legitimate revision appends a new record; an edit that
-bypasses sealing breaks `verify`. The helper is `scripts/chain.py`,
+bypasses sealing breaks `verify`. Every append also rewrites
+`cases/<id>/chain.head` (entry count + newest entry hash), so deleting
+or cutting back the ledger is a `verify` FAIL, not an "unsealed" warning.
+Never edit, truncate or delete `chain.jsonl` or `chain.head` — that is
+the tamper the chain exists to show. The helper is `scripts/chain.py`,
 next to SKILL.md (stdlib-only):
 
 ```bash
