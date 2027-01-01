@@ -76,7 +76,7 @@ SHA_CTX_RE = re.compile(
 # `TLS 1.2 and 1.3`). Every protocol number is a single digit or a
 # single-digit minor, so a continuation stops before a product version:
 # `TLS 1.2 on 4.16` keeps `4.16`.
-_PROTO_NUM = r"v?\d(?:\.\d)?(?![\d.]\d)"
+_PROTO_NUM = r"v?\d(?:\.\d)?(?!\d|\.\d)"
 PROTO_VERSION_RE = re.compile(
     rf"\b(?:TLS|SSL|DTLS|HTTP|QUIC)[\s/]*{_PROTO_NUM}"
     rf"(?:\s*(?:/|,|\band\b|\bor\b)\s*{_PROTO_NUM})*", re.I)

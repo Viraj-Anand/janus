@@ -1027,6 +1027,12 @@ def test_versioncheck():
     check(version.versions("needs TLS 1.2 and 1.3, HTTP/1.1, on OCP 4.16 and OADP 1.4.2")
           == {"4.16", "1.4.2"},
           "versions() drops protocol versions but keeps the product versions beside them")
+    # A listed continuation must not eat the head of an adjacent product
+    # version (`4.1` of `4.16`, leaving `6` or a fabricated `6.41`).
+    check(version.versions("TLS 1.2, 4.16") == {"4.16"}
+          and version.versions("TLS 1.2, 4.16.41") == {"4.16.41"}
+          and version._pinned("x.go:1 TLS 1.2, 4.16.41"),
+          "versions(): a product version right after a protocol list stays whole")
     # From JANUS-012: a lab-verify Ref citing a prior case's findings file
     # by line hard-FAILed as an "unpinned source read".
     check(
